@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.14)
+project(bacs CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+add_executable(bacs src/main.cpp)
+if(MSVC)
+  target_compile_options(bacs PRIVATE /W4 /utf-8)
+  target_compile_definitions(bacs PRIVATE _USE_MATH_DEFINES NOMINMAX)
+else()
+  target_compile_options(bacs PRIVATE -Wall -Wextra -Wpedantic)
+endif()

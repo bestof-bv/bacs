@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BACS — диспетчеризация климата</title>
+<style>
+:root{
+  --bg:#0e1319;--panel:#161d26;--panel2:#1c2531;--line:#2a3646;--tx:#e6edf5;--mut:#8b9bb0;
+  --ok:#3fb27f;--warn:#e8a93a;--crit:#ef5b5b;--acc:#4aa8d8;--heat:#ef8a4a;--cool:#4aa8d8;--hum:#5cc7b4;--fan:#a38cf0;
+  --r:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,select,input{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:20px;padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+.logo{font-weight:700;letter-spacing:.06em}.logo b{color:var(--acc)}
+.kv{display:flex;flex-direction:column;line-height:1.2}.kv small{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.kv span{font-variant-numeric:tabular-nums;font-size:15px}
+.spacer{flex:1}
+.badge{padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600;border:1px solid var(--line);background:var(--panel2)}
+.badge.crit{background:#4a1d1d;border-color:var(--crit);color:#ffb3b3}.badge.warn{background:#473512;border-color:var(--warn);color:#ffd88a}.badge.ok{background:#14382a;border-color:var(--ok);color:#9be2c3}
+.badge.crit.blink{animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:.45}}
+.speed{display:flex;gap:4px}.speed button{padding:3px 9px;border:1px solid var(--line);background:var(--panel2);border-radius:6px;cursor:pointer}
+.speed button.on{background:var(--acc);border-color:var(--acc);color:#04202e;font-weight:600}
+nav{display:flex;gap:2px;padding:0 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:2px solid transparent;padding:10px 16px;color:var(--mut);cursor:pointer}
+nav button.on{color:var(--tx);border-color:var(--acc)}
+nav .cnt{margin-left:6px;font-size:11px;padding:1px 6px;border-radius:99px;background:var(--crit);color:#fff}
+main{padding:20px;max-width:1500px;margin:0 auto}
+.tab{display:none}.tab.on{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.card.crit{border-color:var(--crit);box-shadow:0 0 0 1px var(--crit) inset}.card.warn{border-color:var(--warn)}
+.card h3{margin:0 0 2px;font-size:16px;display:flex;align-items:center;gap:10px}
+.mode{font-size:11px;padding:2px 8px;border-radius:99px;text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+.mode.auto{background:#14382a;color:#9be2c3}.mode.off{background:#2a3646;color:var(--mut)}.mode.fallback{background:#473512;color:#ffd88a}
+.big{display:flex;align-items:baseline;gap:14px;margin:8px 0 4px}
+.big .t{font-size:44px;font-weight:300;font-variant-numeric:tabular-nums}.big .t small{font-size:18px;color:var(--mut)}
+.big .sp{color:var(--mut)}.big .sp b{color:var(--tx);font-weight:600}
+.dev{white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}
+.stepper{white-space:nowrap;display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+.stepper button,.btn{border:1px solid var(--line);background:var(--panel2);border-radius:6px;padding:4px 10px;cursor:pointer}
+.stepper button:hover,.btn:hover{border-color:var(--acc)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#04202e;font-weight:600}
+.btn.danger{border-color:var(--crit);color:#ffb3b3}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+.m{background:var(--panel2);border-radius:8px;padding:8px 10px}.m small{display:block;color:var(--mut);font-size:11px}
+.m span{font-size:18px;font-variant-numeric:tabular-nums}.m span i{font-style:normal;font-size:11px;color:var(--mut);margin-left:3px}
+.m.bad span{color:var(--crit)}.m .q{color:var(--warn);font-size:12px}
+.bars{display:grid;gap:5px;margin-top:6px}
+.bar{display:grid;grid-template-columns:90px 1fr 44px;align-items:center;gap:8px;font-size:12px;color:var(--mut)}
+.bar .tr{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}.bar .fl{height:100%;border-radius:4px;transition:width .5s}
+.bar .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--tx)}
+.faultline{margin-top:10px;font-size:12px;color:var(--warn)}
+svg.spark{width:100%;height:70px;margin-top:8px;display:block}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:600;position:sticky;top:0;background:var(--panel)}
+td.num{font-variant-numeric:tabular-nums}
+.sev{display:inline-block;min-width:48px;text-align:center;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700}
+.sev.s2{background:var(--crit);color:#fff}.sev.s1{background:var(--warn);color:#2a1d00}.sev.s0{background:var(--line)}
+tr.cleared td{color:var(--mut)}tr.unack td:first-child{box-shadow:inset 3px 0 var(--crit)}
+.toolbar{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.toolbar label{color:var(--mut)}
+select,input{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+.proto{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-bottom:20px}
+.proto .card h3{justify-content:space-between}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--mut)}
+.dot.up{background:var(--ok);box-shadow:0 0 6px var(--ok)}.dot.down{background:var(--crit)}.dot.planned{background:var(--warn)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+.panel-scroll{max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--panel)}
+.legend{display:flex;gap:16px;color:var(--mut);font-size:12px;margin:6px 0 10px}.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px}
+.chart{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:14px}
+.chart h4{margin:0 0 4px;font-weight:600}
+.chart svg{width:100%;height:190px;display:block}
+.sim{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.sim .row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center}
+.out{white-space:pre-wrap;background:#0a0e13;border:1px solid var(--line);border-radius:8px;padding:10px;min-height:44px;max-height:240px;overflow:auto;margin-top:10px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.offline{position:fixed;inset:auto 20px 20px auto;background:#4a1d1d;border:1px solid var(--crit);padding:10px 16px;border-radius:8px;display:none}
+@media(max-width:560px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.big .t{font-size:36px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">BACS<b>·</b>КЛИМАТ</div>
+  <div class="kv"><small>Модельное время</small><span id="hTime">—</span></div>
+  <div class="kv"><small>Наружный воздух</small><span id="hOut">—</span></div>
+  <div class="spacer"></div>
+  <span class="badge ok" id="hAlarm">нет тревог</span>
+  <div class="speed" id="speedBox" title="Скорость модели: секунд модельного времени за секунду"></div>
+</header>
+<nav id="nav">
+  <button data-tab="overview" class="on">Обзор</button>
+  <button data-tab="alarms">Тревоги <span class="cnt" id="navCnt" hidden></span></button>
+  <button data-tab="trends">Тренды</button>
+  <button data-tab="protocols">Протоколы</button>
+  <button data-tab="sim">Имитация отказов</button>
+</nav>
+<main>
+  <section class="tab on" id="tab-overview"><div class="grid" id="zones"></div></section>
+
+  <section class="tab" id="tab-alarms">
+    <div class="toolbar">
+      <button class="btn primary" onclick="cmd('ack all')">Квитировать все</button>
+      <label><input type="checkbox" id="onlyActive" checked> только активные</label>
+      <span class="mono" id="alarmSummary"></span>
+    </div>
+    <div class="panel-scroll"><table><thead><tr><th>#</th><th>Класс</th><th>Возникла</th><th>Вернулась в норму</th><th>Источник</th><th>Сообщение</th><th></th></tr></thead><tbody id="alarmRows"></tbody></table></div>
+  </section>
+
+  <section class="tab" id="tab-trends">
+    <div class="legend"><span><i style="background:var(--acc)"></i>измеренная T</span><span><i style="background:var(--warn)"></i>уставка</span><span><i style="background:var(--hum)"></i>RH, %</span><span><i style="background:var(--fan)"></i>CO₂, ppm</span></div>
+    <div id="charts"></div>
+  </section>
+
+  <section class="tab" id="tab-protocols">
+    <div class="proto" id="protoCards"></div>
+    <h3>Таблица точек — единый источник для всех протоколов</h3>
+    <p style="color:var(--mut);margin-top:0">Modbus: holding/input-регистры (FC 03/04), запись FC 06/16 только в RW-точки. Значение = регистр ÷ масштаб; <span class="mono">-32768</span> — нет данных. Глобальные регистры: 200 — аварии, 201 — предупреждения, 202 — неквитированные.</p>
+    <div class="toolbar"><label>Зона <select id="ptZone"></select></label></div>
+    <div class="panel-scroll"><table><thead><tr><th>Точка</th><th>Ед.</th><th>Доступ</th><th>Modbus рег.</th><th>Масштаб</th><th>MQTT тема</th><th>BACnet объект</th><th>OPC UA узел</th></tr></thead><tbody id="ptRows"></tbody></table></div>
+  </section>
+
+  <section class="tab" id="tab-sim">
+    <div class="sim">
+      <div class="card"><h3>Внедрить неисправность</h3>
+        <div class="row"><select id="fZone"></select>
+          <select id="fDev"><optgroup label="Датчики"><option value="temp">Датчик T</option><option value="rh">Датчик RH</option><option value="co2">Датчик CO₂</option><option value="dp">Датчик ΔP фильтра</option></optgroup><optgroup label="Устройства"><option value="heater">Нагреватель</option><option value="cooler">Охладитель</option><option value="humid">Увлажнитель</option><option value="fan">Вентилятор</option></optgroup><optgroup label="Прочее"><option value="filter">Загрязнение фильтра</option></optgroup></select>
+          <select id="fType"></select></div>
+        <div class="row"><button class="btn danger" id="fGo">Внедрить</button><button class="btn" id="fFix">Устранить на устройстве</button><button class="btn primary" onclick="cmd('repair all')">Устранить все</button></div>
+      </div>
+      <div class="card"><h3>Условия</h3>
+        <div class="row"><label>Наружная T, °C <input id="outT" type="number" value="-6" style="width:80px"></label><button class="btn" onclick="cmd('outdoor '+$('outT').value)">Задать</button></div>
+        <div class="row"><label>CO₂-пороги <select id="cZone"></select> <input id="cLo" type="number" value="600" style="width:70px"> – <input id="cHi" type="number" value="1000" style="width:70px"></label><button class="btn" id="cGo">Применить</button></div>
+      </div>
+      <div class="card"><h3>Консоль команд</h3>
+        <div class="row"><input id="raw" placeholder="help, equip, history…" style="flex:1"><button class="btn" id="rawGo">Выполнить</button></div>
+      </div>
+    </div>
+    <div class="out" id="out">Ответы команд появятся здесь.</div>
+  </section>
+</main>
+<div class="offline" id="offline">Нет связи с контроллером BACS…</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let S=null,TR=null,PTS=[],zonesBuilt=false;
+const SEV=['ИНФО','ПРЕД','АВАР'];
+
+async function cmd(c){
+  try{const r=await fetch('/api/cmd',{method:'POST',body:c});const t=await r.text();
+    $('out').textContent='> '+c+'\n'+t;await refresh();}
+  catch(e){$('out').textContent='Ошибка связи: '+e}
+}
+window.cmd=cmd;
+
+// ---------- вкладки ----------
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button,.tab').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');$('tab-'+b.dataset.tab).classList.add('on');
+  if(b.dataset.tab==='trends')loadTrend();
+});
+
+// ---------- скорость ----------
+const SPEEDS=[[0,'⏸'],[1,'1×'],[10,'10×'],[60,'60×'],[300,'300×'],[1200,'1200×']];
+$('speedBox').innerHTML=SPEEDS.map(([v,l])=>`<button data-v="${v}">${l}</button>`).join('');
+$('speedBox').onclick=e=>{if(e.target.dataset.v!==undefined)cmd('speed '+e.target.dataset.v)};
+
+// ---------- обзор ----------
+const bar=(label,v,color)=>`<div class="bar"><span>${label}</span><div class="tr"><div class="fl" style="width:${v}%;background:${color}"></div></div><span class="v">${v}%</span></div>`;
+function metric(label,v,unit,ok){
+  const bad=!ok||v===null;
+  return `<div class="m ${bad?'bad':''}"><small>${label}</small><span>${v===null?'—':v}<i>${unit}</i></span>${!ok&&v!==null?' <span class="q">?</span>':''}</div>`;
+}
+function zoneAlarmClass(z){
+  let cls='';
+  S.alarms.forEach(a=>{if(a.cleared===null&&a.source.startsWith(z.name+' /')){if(a.sev===2)cls='crit';else if(!cls)cls='warn'}});
+  return cls;
+}
+function faults(z){
+  const names={temp:'датчик T',rh:'датчик RH',co2:'датчик CO₂',dp:'датчик ΔP',heater:'нагреватель',cooler:'охладитель',humid:'увлажнитель',fan:'вентилятор'};
+  return Object.entries(z.inject).filter(([k,v])=>v!=='исправен').map(([k,v])=>`${names[k]}: ${v}`);
+}
+function renderZones(){
+  const box=$('zones');
+  if(box.children.length!==S.zones.length){box.innerHTML=S.zones.map(z=>`<div class="card" id="z${z.id}"></div>`).join('')}
+  S.zones.forEach(z=>{
+    const dev=z.T===null?null:z.T-z.sp;
+    const devCol=dev===null?'var(--mut)':Math.abs(dev)>2?'var(--crit)':Math.abs(dev)>0.7?'var(--warn)':'var(--ok)';
+    const card=$('z'+z.id);
+    card.className='card '+zoneAlarmClass(z);
+    const fl=faults(z);
+    const modeLbl={auto:'авто',off:'выкл',fallback:'аварийный'}[z.mode];
+    // не пересоздаём, чтобы не сбивать фокус — обновляем целиком (элементов управления с вводом нет)
+    card.innerHTML=`
+      <h3>${esc(z.name)} <span class="mode ${z.mode}">${modeLbl}</span>
+        <span class="stepper"><button onclick="cmd('sp ${z.id} ${(z.sp-0.5).toFixed(1)}')">−</button><span class="dev">уст. ${z.sp.toFixed(1)}</span><button onclick="cmd('sp ${z.id} ${(z.sp+0.5).toFixed(1)}')">+</button>
+        <button onclick="cmd('mode ${z.id} ${z.mode==='off'?'auto':'off'}')">${z.mode==='off'?'Вкл':'Выкл'}</button></span></h3>
+      <div class="big"><div class="t">${z.T===null?'—':z.T.toFixed(1)}<small> °C</small></div>
+        <div class="sp">уставка <b>${z.sp.toFixed(1)}</b> · <span class="dev" style="color:${devCol}">${dev===null?'нет данных':(dev>=0?'+':'')+dev.toFixed(1)}</span></div></div>
+      <div class="metrics">
+        ${metric('Влажность',z.rh,'%',z.ok.rh)}${metric('CO₂',z.co2,'ppm',z.ok.co2)}${metric('ΔP фильтра',z.dp,'Па',z.ok.dp)}
+        <div class="m"><small>Людей</small><span>${z.occ}</span></div></div>
+      <div class="bars">${bar('Нагрев',z.heat,'var(--heat)')}${bar('Охлаждение',z.cool,'var(--cool)')}${bar('Увлажнение',z.humid,'var(--hum)')}${bar('Вентилятор',z.fan,'var(--fan)')}${bar('Фильтр забит',z.filter,z.filter>70?'var(--crit)':'var(--mut)')}</div>
+      ${fl.length?`<div class="faultline">⚠ Внедрено: ${fl.join('; ')}</div>`:''}
+      <svg class="spark" id="sp${z.id}" viewBox="0 0 400 70" preserveAspectRatio="none"></svg>`;
+    drawSpark(z.id-1);
+  });
+}
+function drawSpark(i){
+  const el=$('sp'+(i+1));if(!el||!TR||!TR.zones[i]||TR.zones[i].T.length<2)return;
+  const d=TR.zones[i];const all=d.T.concat(d.sp).filter(x=>x!==null);
+  const lo=Math.min(...all)-0.5,hi=Math.max(...all)+0.5;
+  const X=k=>k/(d.T.length-1)*400,Y=v=>68-(v-lo)/(hi-lo)*66;
+  const path=a=>a.map((v,k)=>v===null?'':(k&&a[k-1]!==null?'L':'M')+X(k).toFixed(1)+' '+Y(v).toFixed(1)).join('');
+  el.innerHTML=`<path d="${path(d.sp)}" fill="none" stroke="var(--warn)" stroke-width="1.2" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>
+    <path d="${path(d.T)}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+}
+
+// ---------- тревоги ----------
+function renderAlarms(){
+  const only=$('onlyActive').checked;
+  const rows=S.alarms.filter(a=>!only||a.cleared===null);
+  $('alarmRows').innerHTML=rows.length?rows.map(a=>`<tr class="${a.cleared?'cleared':''} ${!a.acked&&!a.cleared?'unack':''}">
+    <td class="num">${a.id}</td><td><span class="sev s${a.sev}">${SEV[a.sev]}</span></td><td class="num">${a.raised}</td>
+    <td class="num">${a.cleared||'<b style="color:var(--crit)">активна</b>'}</td><td>${esc(a.source)}<div class="mono" style="color:var(--mut)">${a.code}</div></td>
+    <td>${esc(a.msg)}</td><td>${!a.acked&&a.cleared===null?`<button class="btn" onclick="cmd('ack ${a.id}')">Квитировать</button>`:a.acked?'<span style="color:var(--ok)">✓</span>':''}</td></tr>`).join('')
+    :'<tr><td colspan="7" style="color:var(--ok);padding:24px">Активных тревог нет</td></tr>';
+  $('alarmSummary').textContent=`Аварийных: ${S.crit} · Предупреждений: ${S.warn} · Неквитированных: ${S.unacked}`;
+}
+
+// ---------- тренды ----------
+async function loadTrend(){
+  try{TR=await (await fetch('/api/trend')).json();}catch(e){return}
+  if(!TR.t.length){$('charts').innerHTML='<p style="color:var(--mut)">Данных ещё нет — подождите минуту модельного времени.</p>';return}
+  $('charts').innerHTML=TR.zones.map((z,i)=>`<div class="chart"><h4>${esc(z.name)}</h4><svg id="ch${i}" viewBox="0 0 800 190" preserveAspectRatio="none"></svg></div>`).join('');
+  TR.zones.forEach((z,i)=>drawChart(i,z));
+}
+function drawChart(i,z){
+  const n=z.T.length;if(n<2)return;
+  const L=44,R=44,Tp=8,B=22,W=800,H=190;
+  const sc=(arr,lo,hi)=>v=>H-B-(v-lo)/(hi-lo)*(H-B-Tp);
+  const tv=z.T.concat(z.sp).filter(x=>x!==null);const tLo=Math.floor(Math.min(...tv)-1),tHi=Math.ceil(Math.max(...tv)+1);
+  const yT=v=>H-B-(v-tLo)/(tHi-tLo)*(H-B-Tp);
+  const co=z.co2.filter(x=>x!==null),cLo=Math.floor(Math.min(...co,400)/100)*100,cHi=Math.ceil(Math.max(...co,800)/100)*100;
+  const yC=v=>H-B-(v-cLo)/(cHi-cLo)*(H-B-Tp);
+  const yR=v=>H-B-(v-0)/(100)*(H-B-Tp);
+  const X=k=>L+k/(n-1)*(W-L-R);
+  const path=(a,y)=>a.map((v,k)=>v===null?'':(k&&a[k-1]!==null?'L':'M')+X(k).toFixed(1)+' '+y(v).toFixed(1)).join('');
+  let g='';
+  for(let k=0;k<=4;k++){const v=tLo+(tHi-tLo)*k/4,y=yT(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/><text x="${L-6}" y="${y+4}" text-anchor="end" fill="var(--mut)" font-size="11">${v.toFixed(1)}</text>`}
+  g+=`<text x="${W-R+6}" y="${Tp+8}" fill="var(--fan)" font-size="11">${cHi}</text><text x="${W-R+6}" y="${H-B}" fill="var(--fan)" font-size="11">${cLo}</text>`;
+  const t0=TR.t[0],t1=TR.t[n-1];
+  for(let k=0;k<=4;k++){const idx=Math.round((n-1)*k/4),s=TR.t[idx]+8*3600;const h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60;
+    g+=`<text x="${X(idx)}" y="${H-6}" text-anchor="middle" fill="var(--mut)" font-size="11">${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}</text>`}
+  $('ch'+i).innerHTML=g+
+   `<path d="${path(z.co2,yC)}" fill="none" stroke="var(--fan)" stroke-width="1.2" opacity=".8"/>
+    <path d="${path(z.rh,yR)}" fill="none" stroke="var(--hum)" stroke-width="1.2" opacity=".8"/>
+    <path d="${path(z.sp,yT)}" fill="none" stroke="var(--warn)" stroke-width="1.4" stroke-dasharray="5 4"/>
+    <path d="${path(z.T,yT)}" fill="none" stroke="var(--acc)" stroke-width="2.2"/>`;
+}
+
+// ---------- протоколы ----------
+const STATE_LBL={up:'подключён',down:'нет связи',off:'отключён',planned:'в плане'};
+function renderProtocols(){
+  $('protoCards').innerHTML=S.protocols.map(p=>`<div class="card"><h3><span>${p.name}</span><span class="badge"><span class="dot ${p.state}"></span>${STATE_LBL[p.state]||p.state}</span></h3>
+    <div style="color:var(--mut);margin-bottom:6px">${p.role}</div><div class="mono">${esc(p.endpoint)}</div><div style="margin-top:6px">${esc(p.detail)}</div></div>`).join('');
+}
+async function loadPoints(){
+  PTS=await (await fetch('/api/points')).json();
+  const zs=[...new Set(PTS.map(p=>p.zone))];
+  $('ptZone').innerHTML=zs.map((z,i)=>`<option value="${esc(z)}">${esc(z)} (рег. ${i*16}–${i*16+12})</option>`).join('');
+  renderPoints();
+}
+function renderPoints(){
+  const z=$('ptZone').value;
+  $('ptRows').innerHTML=PTS.filter(p=>p.zone===z).map(p=>`<tr><td>${esc(p.name)}</td><td>${p.unit}</td><td>${p.rw?'<b style="color:var(--warn)">RW</b>':'R'}</td>
+    <td class="num mono">${p.modbus}</td><td class="num mono">${p.scale}</td><td class="mono">${p.mqtt}</td><td class="mono">${p.bacnet}</td><td class="mono">${esc(p.opcua)}</td></tr>`).join('');
+}
+$('ptZone').onchange=renderPoints;
+
+// ---------- имитация ----------
+const TYPES={sensor:[['offline','обрыв связи'],['stuck','залипание'],['spikes','выбросы'],['short','КЗ цепи']],act:[['fail','отказ'],['stuckon','залип во вкл.']],filter:[['80','80 %'],['95','95 %'],['10','10 %']]};
+function fillTypes(){const d=$('fDev').value;const k=['temp','rh','co2','dp'].includes(d)?'sensor':d==='filter'?'filter':'act';
+  $('fType').innerHTML=TYPES[k].map(([v,l])=>`<option value="${v}">${l}</option>`).join('');}
+$('fDev').onchange=fillTypes;fillTypes();
+$('fGo').onclick=()=>cmd(`fault ${$('fZone').value} ${$('fDev').value} ${$('fType').value}`);
+$('fFix').onclick=()=>cmd(`repair ${$('fZone').value} ${$('fDev').value}`);
+$('cGo').onclick=()=>cmd(`co2 ${$('cZone').value} ${$('cLo').value} ${$('cHi').value}`);
+$('rawGo').onclick=()=>{const v=$('raw').value.trim();if(v)cmd(v)};
+$('raw').onkeydown=e=>{if(e.key==='Enter')$('rawGo').click()};
+$('onlyActive').onchange=()=>S&&renderAlarms();
+
+// ---------- цикл обновления ----------
+function renderHeader(){
+  $('hTime').textContent=S.time;$('hOut').textContent=S.outdoor.toFixed(1)+' °C';
+  const b=$('hAlarm');
+  if(S.crit){b.className='badge crit'+(S.unacked?' blink':'');b.textContent=`АВАРИЙ: ${S.crit}`+(S.warn?` · пред.: ${S.warn}`:'')}
+  else if(S.warn){b.className='badge warn';b.textContent=`Предупреждений: ${S.warn}`}
+  else{b.className='badge ok';b.textContent='нет тревог'}
+  const n=S.crit+S.warn;$('navCnt').hidden=!n;$('navCnt').textContent=n;
+  document.querySelectorAll('#speedBox button').forEach(x=>x.classList.toggle('on',+x.dataset.v===S.speed));
+  document.title=(S.crit?'⚠ ':'')+'BACS — '+S.time;
+}
+function buildSelects(){
+  if(zonesBuilt)return;zonesBuilt=true;
+  const o=S.zones.map(z=>`<option value="${z.id}">${esc(z.name)}</option>`).join('');
+  $('fZone').innerHTML=o;$('cZone').innerHTML=o;
+}
+async function refresh(){
+  try{S=await (await fetch('/api/state')).json();$('offline').style.display='none'}
+  catch(e){$('offline').style.display='block';return}
+  buildSelects();renderHeader();renderZones();renderAlarms();renderProtocols();
+}
+async function trendLoop(){try{TR=await (await fetch('/api/trend')).json();if($('tab-trends').classList.contains('on'))loadTrend();else if(S)S.zones.forEach((z,i)=>drawSpark(i))}catch(e){}}
+loadPoints();refresh();setInterval(refresh,1000);setInterval(trendLoop,5000);setTimeout(trendLoop,1500);
+</script>
+</body>
+</html>
