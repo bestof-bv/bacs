@@ -95,6 +95,7 @@ bool execute(BacsSystem& sys, const std::string& line) {
     else if (cmd == "run" || cmd == "r") {
         double m = 10;
         in >> m;
+        if (!(m >= 1 && m <= 1440)) { std::cout << "run <1..1440> — не больше суток за раз\n"; return true; }
         sys.run(m * 60);
         sys.printStatus();
     } else if (cmd == "ack") {
@@ -132,7 +133,7 @@ bool execute(BacsSystem& sys, const std::string& line) {
         std::cout << z->name << ": режим " << m << "\n";
     } else if (cmd == "outdoor") {
         double v;
-        if (in >> v) { sys.outdoorBase = v; sys.outdoorOffset = 0; }
+        if (in >> v) sys.outdoorBase = v;
     } else if (cmd == "fault") {
         std::string dev, type;
         if (!zoneArg(z)) return true;
@@ -234,7 +235,7 @@ void demo(BacsSystem& sys) {
 #ifndef _WIN32
 // Серверный режим: веб-интерфейс + Modbus TCP + MQTT.
 int serve(bool color, int httpPort, int mbPort, int bacnetPort, int opcPort, const std::string& mqtt, const std::string& bind, std::string web) {
-    BacsSystem sys(color);
+    BacsSystem sys(color, "bacs_alarms.log", "");   // тренды сервер держит в памяти; CSV рос бы без конца
     sys.quietEvents = true;
     if (web.empty()) {
         char exe[PATH_MAX] = {};
@@ -248,7 +249,7 @@ int serve(bool color, int httpPort, int mbPort, int bacnetPort, int opcPort, con
     MqttPublisher mq;
     BacnetIpServer bn;
     OpcUaServer ua;
-    if (!mqtt.empty()) mq.configure(mqtt);
+    if (!mqtt.empty() && !mq.configure(mqtt)) std::cerr << "MQTT: не удалось найти адрес " << mqtt << ", MQTT выключен\n";
     std::function<std::string(const std::string&)> cmd = [&](const std::string& line) {
         std::ostringstream cap;
         auto* old = std::cout.rdbuf(cap.rdbuf());

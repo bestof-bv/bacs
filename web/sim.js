@@ -1,6 +1,8 @@
 // BACS — браузерная модель (демо-режим без сервера, например на GitHub Pages).
 // Порт логики из src/*.hpp: датчики, исполнители, ПИД, физика зон, FDD, тревоги, команды.
 // Отдаёт те же структуры, что и HTTP API сервера (/api/state, /api/trend, /api/points, /api/cmd).
+// shortcut: ручная копия src/Zone.hpp, FaultDetector.hpp, Alarm.hpp — правки вносить в оба места;
+// если копии начнут расходиться, собрать C++-ядро в WebAssembly (Emscripten) и удалить этот файл.
 (function () {
   'use strict';
   const DT = 10;
@@ -235,7 +237,7 @@
         else am.set(warn, zn + ' / Качество воздуха', 'CO2_HIGH', 1, msg);
       } else am.clear(zn + ' / Качество воздуха', 'CO2_HIGH');
       const dp = z.dpS.reading, f = z.fan.feedback();
-      if (z.dpOk && dp !== null && f > 0.3) {
+      if (z.dpOk && dp !== null && f > 0.15) {
         const norm = dp / (f * f);
         const msg = `Перепад на фильтре ${f0(norm)} Па (приведённый) — требуется замена`;
         const crit = this.held(zn + 'fltc', norm > 420, dt, 300), warn = this.held(zn + 'fltw', norm > 300, dt, 300);
@@ -323,7 +325,10 @@
     // ---------- API ----------
     state() {
       const r1 = v => v === null ? null : Math.round(v * 10) / 10, r0 = v => v === null ? null : Math.round(v);
-      const hist = this.alarms.history.slice(-120).reverse();
+      // Активные тревоги отдаются всегда, завершённые — сколько влезет до 120 строк.
+      const newest = this.alarms.history.slice().reverse();
+      const active = newest.filter(a => a.clearedAt === null);
+      const hist = active.concat(newest.filter(a => a.clearedAt !== null).slice(0, Math.max(0, 120 - active.length)));
       const off = { state: 'off', endpoint: 'недоступно в браузерной демо-версии', detail: 'запустите ./build/bacs --serve' };
       return {
         time: formatTime(this.t), tsec: Math.floor(this.t), outdoor: r1(this.outdoor()), speed: this.speed,

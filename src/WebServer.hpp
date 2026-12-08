@@ -45,17 +45,10 @@ public:
 
     bool start(int port, const std::string& bindAddr, const std::string& webDir) {
         webDir_ = webDir;
-        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd_ < 0) return false;
-        int one = 1;
-        ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(port);
-        inet_pton(AF_INET, bindAddr.c_str(), &a.sin_addr);
-        if (::bind(fd_, (sockaddr*)&a, sizeof a) < 0 || ::listen(fd_, 16) < 0) { ::close(fd_); fd_ = -1; return false; }
-        ::fcntl(fd_, F_SETFL, O_NONBLOCK);
-        return true;
+        port_ = port;
+        bind_ = bindAddr;
+        fd_ = openSocket(SOCK_STREAM, port, bindAddr);
+        return fd_ >= 0;
     }
 
     double speed = 60.0;   // секунд модельного времени за секунду реального; 0 — пауза
@@ -102,7 +95,17 @@ public:
     }
 
 private:
-    struct Req { std::string method, path, body; };
+    // Значение заголовка без учёта регистра имени; пусто, если его нет.
+    static std::string header(const std::string& data, const std::string& name) {
+        std::string head = data.substr(0, data.find("\r\n\r\n"));
+        for (char& ch : head) ch = (char)std::tolower((unsigned char)ch);
+        const auto at = head.find("\r\n" + name + ":");
+        if (at == std::string::npos) return {};
+        auto b = at + 3 + name.size();
+        const auto e = data.find("\r\n", b);
+        while (b < e && data[b] == ' ') ++b;
+        return data.substr(b, e - b);
+    }
 
     void recordTrend() {
         if (sys_.time() - lastTrend_ < 60.0 - 1e-9) return;
@@ -167,10 +170,14 @@ private:
               << ",\"humid\":" << num(z.humidifier.runtimeHours()) << ",\"fan\":" << num(z.fan.runtimeHours()) << "}}";
         }
         o << "],\"alarms\":[";
+        // Активные тревоги отдаются всегда, завершённые — сколько влезет до 120 строк.
         const auto& h = sys_.alarms.history();
+        std::vector<const Alarm*> rows;
+        for (auto it = h.rbegin(); it != h.rend(); ++it) if (!it->clearedAt) rows.push_back(&*it);
+        for (auto it = h.rbegin(); it != h.rend() && rows.size() < 120; ++it) if (it->clearedAt) rows.push_back(&*it);
         int n = 0;
-        for (auto it = h.rbegin(); it != h.rend() && n < 120; ++it, ++n) {
-            o << (n ? "," : "") << "{\"id\":" << it->id << ",\"sev\":" << (int)it->severity << ",\"raised\":\""
+        for (const Alarm* it : rows) {
+            o << (n++ ? "," : "") << "{\"id\":" << it->id << ",\"sev\":" << (int)it->severity << ",\"raised\":\""
               << formatTime(it->raisedAt) << "\",\"cleared\":"
               << (it->clearedAt ? "\"" + formatTime(*it->clearedAt) + "\"" : std::string("null"))
               << ",\"acked\":" << (it->acked ? "true" : "false") << ",\"source\":\"" << jesc(it->source)
@@ -224,7 +231,7 @@ private:
     }
 
     static void send(int fd, int code, const std::string& type, const std::string& body) {
-        const char* st = code == 200 ? "OK" : code == 404 ? "Not Found" : "Bad Request";
+        const char* st = code == 200 ? "OK" : code == 404 ? "Not Found" : code == 403 ? "Forbidden" : "Bad Request";
         std::string h = "HTTP/1.1 " + std::to_string(code) + " " + st + "\r\nContent-Type: " + type +
                         "\r\nContent-Length: " + std::to_string(body.size()) +
                         "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
@@ -239,12 +246,18 @@ private:
 
     void serviceHttp() {
         for (int c; (c = ::accept(fd_, nullptr, nullptr)) >= 0;) {
-            timeval tv{0, 300000};
-            ::setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+            // shortcut: HTTP в главном потоке, один клиент держит цикл не дольше 0,5 с; при доступе из сети — отдельный поток
+            using clk = std::chrono::steady_clock;
+            const auto deadline = clk::now() + std::chrono::milliseconds(500);
+            timeval tv{0, 500000};
+            ::setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
             std::string data;
             char buf[4096];
             std::size_t need = std::string::npos;
             for (;;) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - clk::now()).count();
+                pollfd p{c, POLLIN, 0};
+                if (left <= 0 || ::poll(&p, 1, (int)left) <= 0) break;
                 const ssize_t n = ::recv(c, buf, sizeof buf, 0);
                 if (n <= 0) break;
                 data.append(buf, n);
@@ -252,8 +265,7 @@ private:
                 if (he != std::string::npos) {
                     if (need == std::string::npos) {
                         need = he + 4;
-                        const auto cl = data.find("Content-Length:");
-                        if (cl != std::string::npos && cl < he) need += std::min<std::size_t>(std::atoi(data.c_str() + cl + 15), 4096);
+                        need += std::min<std::size_t>(std::atoi(header(data, "content-length").c_str()), 4096);
                     }
                     if (data.size() >= need) break;
                 }
@@ -270,6 +282,15 @@ private:
         in >> method >> path >> ver;
         const auto he = data.find("\r\n\r\n");
         const std::string body = he == std::string::npos ? "" : data.substr(he + 4);
+        // Защита от DNS rebinding (чужой Host) и CSRF (команда со страницы другого сайта).
+        const std::string host = header(data, "host"), origin = header(data, "origin");
+        const std::string p = ":" + std::to_string(port_);
+        const bool hostOk = bind_ == "0.0.0.0" ? !host.empty()
+                          : host == bind_ + p || host == "127.0.0.1" + p || host == "localhost" + p;
+        if (!hostOk || (method == "POST" && !origin.empty() && origin != "http://" + host)) {
+            send(c, 403, "text/plain; charset=utf-8", "запрос с чужого сайта отклонён");
+            return;
+        }
         if (method == "GET" && (path == "/" || path == "/index.html")) {
             const std::string html = readFile("index.html");
             if (html.empty()) send(c, 404, "text/plain; charset=utf-8", "web/index.html не найден (--web <каталог>)");
@@ -297,8 +318,8 @@ private:
     BacnetIpServer& bn_;
     OpcUaServer& ua_;
     CmdFn cmd_;
-    int fd_ = -1;
-    std::string webDir_;
+    int fd_ = -1, port_ = 0;
+    std::string webDir_, bind_;
     double lastTrend_ = -1e9;
     std::deque<double> trendT_;
     std::vector<std::deque<std::array<double, 4>>> trend_;

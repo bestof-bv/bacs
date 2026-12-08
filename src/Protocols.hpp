@@ -1,14 +1,18 @@
 #pragma once
 // Мультипротокольный слой: единая таблица точек + драйверы Modbus TCP (slave), MQTT (publisher).
-// BACnet/IP и OPC UA: выдаётся таблица адресов объектов, сам драйвер пока не реализован.
+// BACnet/IP и OPC UA — в BacnetIp.hpp и OpcUa.hpp.
 #ifndef _WIN32
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdint>
+#include <ctime>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -17,6 +21,23 @@
 #include "Bacs.hpp"
 
 namespace bacs {
+
+// Неблокирующий сокет на bindAddr:port (TCP — сразу listen). -1 при ошибке.
+inline int openSocket(int type, int port, const std::string& bindAddr) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    if (inet_pton(AF_INET, bindAddr.c_str(), &a.sin_addr) != 1) return -1;
+    const int fd = ::socket(AF_INET, type, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (::bind(fd, (sockaddr*)&a, sizeof a) < 0 || (type == SOCK_STREAM && ::listen(fd, 16) < 0)) { ::close(fd); return -1; }
+    ::fcntl(fd, F_SETFL, O_NONBLOCK);
+    return fd;
+}
+
+constexpr time_t kIdleTimeoutSec = 60;   // молчащий TCP-клиент закрывается, чтобы не держать место
 
 // ---------- единая таблица точек ----------
 struct PointDef {
@@ -125,16 +146,8 @@ public:
     }
 
     bool start(int port, const std::string& bindAddr) {
-        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        fd_ = openSocket(SOCK_STREAM, port, bindAddr);
         if (fd_ < 0) return false;
-        int one = 1;
-        ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(port);
-        inet_pton(AF_INET, bindAddr.c_str(), &a.sin_addr);
-        if (::bind(fd_, (sockaddr*)&a, sizeof a) < 0 || ::listen(fd_, 8) < 0) { ::close(fd_); fd_ = -1; return false; }
-        ::fcntl(fd_, F_SETFL, O_NONBLOCK);
         port_ = port;
         bind_ = bindAddr;
         return true;
@@ -145,7 +158,7 @@ public:
         for (int c; (c = ::accept(fd_, nullptr, nullptr)) >= 0;) {
             ::fcntl(c, F_SETFL, O_NONBLOCK);
             if (clients_.size() >= 16) { ::close(c); continue; }
-            clients_.push_back({c, {}});
+            clients_.push_back({c, {}, ::time(nullptr)});
         }
         for (std::size_t i = 0; i < clients_.size();) {
             Client& c = clients_[i];
@@ -153,9 +166,10 @@ public:
             bool dead = false;
             for (;;) {
                 const ssize_t n = ::recv(c.fd, tmp, sizeof tmp, 0);
-                if (n > 0) c.buf.insert(c.buf.end(), tmp, tmp + n);
+                if (n > 0) { c.buf.insert(c.buf.end(), tmp, tmp + n); c.lastSeen = ::time(nullptr); }
                 else { dead = (n == 0); break; }
             }
+            if (::time(nullptr) - c.lastSeen > kIdleTimeoutSec) dead = true;
             while (c.buf.size() >= 7) {
                 const std::size_t len = (c.buf[4] << 8) | c.buf[5];
                 if (len < 2 || len > 254) { dead = true; break; }
@@ -177,7 +191,7 @@ public:
     unsigned long requests = 0, errors = 0;
 
 private:
-    struct Client { int fd; std::vector<uint8_t> buf; };
+    struct Client { int fd; std::vector<uint8_t> buf; time_t lastSeen; };
 
     std::vector<uint8_t> handle(BacsSystem& sys, const std::vector<uint8_t>& q) {
         ++requests;
@@ -239,14 +253,23 @@ class MqttPublisher {
 public:
     ~MqttPublisher() { closeSock(); }
 
-    void configure(const std::string& hostPort) {
+    // Имя хоста разрешается один раз при запуске: DNS-запрос блокирующий. false — адрес не найден.
+    bool configure(const std::string& hostPort) {
         const auto p = hostPort.rfind(':');
         host_ = p == std::string::npos ? hostPort : hostPort.substr(0, p);
         port_ = p == std::string::npos ? 1883 : std::atoi(hostPort.c_str() + p + 1);
-        enabled_ = !host_.empty();
+        addrinfo hints{}, *res = nullptr;
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        if (host_.empty() || port_ <= 0 || ::getaddrinfo(host_.c_str(), nullptr, &hints, &res) != 0 || !res) return false;
+        addr_ = *(sockaddr_in*)res->ai_addr;
+        addr_.sin_port = htons(port_);
+        ::freeaddrinfo(res);
+        enabled_ = true;
+        return true;
     }
     bool enabled() const { return enabled_; }
-    bool connected() const { return fd_ >= 0; }
+    bool connected() const { return state_ == Up; }
     const std::string& endpoint() const { return host_; }
     int port() const { return port_; }
     unsigned long published = 0;
@@ -254,12 +277,7 @@ public:
     // Публикация всех точек раз в periodReal секунд реального времени.
     void service(const BacsSystem& sys, double nowReal, double periodReal = 5.0) {
         if (!enabled_) return;
-        if (fd_ < 0) {
-            if (nowReal - lastTry_ < 10.0) return;
-            lastTry_ = nowReal;
-            connectBroker();
-            if (fd_ < 0) return;
-        }
+        if (state_ != Up) { advanceConnect(nowReal); return; }
         if (nowReal - lastPub_ < periodReal) return;
         lastPub_ = nowReal;
         for (std::size_t zi = 0; zi < sys.zones.size(); ++zi)
@@ -285,20 +303,39 @@ private:
         o.push_back(s.size() >> 8); o.push_back(s.size() & 0xFF);
         o.insert(o.end(), s.begin(), s.end());
     }
-    void closeSock() { if (fd_ >= 0) { ::close(fd_); fd_ = -1; } }
+    void closeSock() { if (fd_ >= 0) { ::close(fd_); fd_ = -1; } state_ = Down; }
 
-    void connectBroker() {
-        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd_ < 0) return;
-        timeval tv{2, 0};
-        ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        ::setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(port_);
-        if (inet_pton(AF_INET, host_.c_str(), &a.sin_addr) != 1 && host_ == "localhost")
-            inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
-        if (::connect(fd_, (sockaddr*)&a, sizeof a) < 0) { closeSock(); return; }
+    // Неблокирующее подключение, по шагу за вызов: главный цикл никогда не ждёт брокера.
+    void advanceConnect(double now) {
+        if (state_ == Down) {
+            if (now - lastTry_ < 10.0) return;
+            lastTry_ = now;
+            fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (fd_ < 0) return;
+            ::fcntl(fd_, F_SETFL, O_NONBLOCK);
+            if (::connect(fd_, (sockaddr*)&addr_, sizeof addr_) < 0 && errno != EINPROGRESS) { closeSock(); return; }
+            state_ = Connecting;
+            return;
+        }
+        if (now - lastTry_ > 5.0) { closeSock(); return; }   // брокер не ответил за 5 с — новая попытка позже
+        if (state_ == Connecting) {
+            pollfd p{fd_, POLLOUT, 0};
+            if (::poll(&p, 1, 0) <= 0) return;
+            int err = 0;
+            socklen_t l = sizeof err;
+            ::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &l);
+            if (err || !sendConnect()) { closeSock(); return; }
+            state_ = WaitAck;
+            return;
+        }
+        uint8_t ack[4];
+        const ssize_t n = ::recv(fd_, ack, 4, 0);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        if (n == 4 && ack[0] == 0x20 && ack[3] == 0) state_ = Up;
+        else closeSock();
+    }
+
+    bool sendConnect() {
         std::vector<uint8_t> body;
         putStr(body, "MQTT");
         body.push_back(4); body.push_back(0x02);   // v3.1.1, clean session
@@ -307,9 +344,7 @@ private:
         std::vector<uint8_t> pkt{0x10};
         putLen(pkt, body.size());
         pkt.insert(pkt.end(), body.begin(), body.end());
-        uint8_t ack[4];
-        if (::send(fd_, pkt.data(), pkt.size(), MSG_NOSIGNAL) < 0 ||
-            ::recv(fd_, ack, 4, MSG_WAITALL) != 4 || ack[0] != 0x20 || ack[3] != 0) closeSock();
+        return ::send(fd_, pkt.data(), pkt.size(), MSG_NOSIGNAL) == (ssize_t)pkt.size();
     }
 
     bool publish(const std::string& topic, const std::string& payload) {
@@ -319,13 +354,17 @@ private:
         std::vector<uint8_t> pkt{0x31};   // PUBLISH, retain
         putLen(pkt, body.size());
         pkt.insert(pkt.end(), body.begin(), body.end());
-        if (::send(fd_, pkt.data(), pkt.size(), MSG_NOSIGNAL) < 0) { closeSock(); return false; }
+        // shortcut: неполная отправка (переполнен буфер сокета) = обрыв и переподключение; хватает при публикации раз в 5 с
+        if (::send(fd_, pkt.data(), pkt.size(), MSG_NOSIGNAL) != (ssize_t)pkt.size()) { closeSock(); return false; }
         ++published;
         return true;
     }
 
+    enum State { Down, Connecting, WaitAck, Up };
     std::string host_;
+    sockaddr_in addr_{};
     int port_ = 1883, fd_ = -1;
+    State state_ = Down;
     bool enabled_ = false;
     double lastTry_ = -100, lastPub_ = -100;
 };

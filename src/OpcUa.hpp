@@ -85,16 +85,8 @@ public:
     }
 
     bool start(int port, const std::string& bindAddr) {
-        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        fd_ = openSocket(SOCK_STREAM, port, bindAddr);
         if (fd_ < 0) return false;
-        int one = 1;
-        ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(port);
-        inet_pton(AF_INET, bindAddr.c_str(), &a.sin_addr);
-        if (::bind(fd_, (sockaddr*)&a, sizeof a) < 0 || ::listen(fd_, 8) < 0) { ::close(fd_); fd_ = -1; return false; }
-        ::fcntl(fd_, F_SETFL, O_NONBLOCK);
         port_ = port;
         bind_ = bindAddr;
         return true;
@@ -110,7 +102,7 @@ public:
         for (int c; (c = ::accept(fd_, nullptr, nullptr)) >= 0;) {
             ::fcntl(c, F_SETFL, O_NONBLOCK);
             if (clients_.size() >= 8) { ::close(c); continue; }
-            clients_.push_back({c, {}, 0, 0, 0, {}});
+            clients_.push_back({c, {}, 0, 0, 0, {}, ::time(nullptr)});
         }
         for (std::size_t i = 0; i < clients_.size();) {
             Client& c = clients_[i];
@@ -118,9 +110,10 @@ public:
             bool dead = false;
             for (;;) {
                 const ssize_t n = ::recv(c.fd, tmp, sizeof tmp, 0);
-                if (n > 0) c.buf.insert(c.buf.end(), tmp, tmp + n);
+                if (n > 0) { c.buf.insert(c.buf.end(), tmp, tmp + n); c.lastSeen = ::time(nullptr); }
                 else { dead = (n == 0); break; }
             }
+            if (::time(nullptr) - c.lastSeen > kIdleTimeoutSec) dead = true;
             while (!dead && c.buf.size() >= 8) {
                 uint32_t size;
                 std::memcpy(&size, &c.buf[4], 4);
@@ -138,7 +131,7 @@ public:
     }
 
 private:
-    struct Client { int fd; std::vector<uint8_t> buf; uint32_t seq, channel, token; std::string endpoint; };
+    struct Client { int fd; std::vector<uint8_t> buf; uint32_t seq, channel, token; std::string endpoint; time_t lastSeen; };
 
     // ---- адресное пространство ----
     struct Node { enum K { None, Std, Objects, Folder, Zone, Point } k = None; int zi = 0, idx = 0; uint32_t stdId = 0; };

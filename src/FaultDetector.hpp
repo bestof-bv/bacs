@@ -1,6 +1,7 @@
 #pragma once
 // Обнаружение неисправностей (FDD): датчики, исполнительные устройства,
 // отклонения параметров климата, засорение фильтра, конфликты регулирования.
+// Копия этих правил есть в web/sim.js (демо на GitHub Pages) — менять вместе.
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -85,7 +86,7 @@ public:
         // --- 4. Фильтр: перепад, приведённый к 100% скорости вентилятора ---
         const auto dp = z.dpS.reading();
         const double f = z.fan.feedback();
-        if (z.dpOk && dp && f > 0.3) {
+        if (z.dpOk && dp && f > 0.15) {   // 0.15: в серверной вентилятор всегда на 20%
             const double norm = *dp / (f * f);
             const std::string msg = fmt("Перепад на фильтре %.0f Па (приведённый) — требуется замена", norm);
             const bool crit = held(zn + "fltc", norm > 420, dt, 300);

@@ -14,3 +14,12 @@ if(MSVC)
 else()
   target_compile_options(bacs PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+# Тесты: ctest --test-dir build
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND AND NOT WIN32)
+  enable_testing()
+  add_test(NAME fdd COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/test_fdd.py $<TARGET_FILE:bacs>)
+  add_test(NAME protocols COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/test_protocols.py
+           $<TARGET_FILE:bacs> ${CMAKE_SOURCE_DIR}/web)
+endif()

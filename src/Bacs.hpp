@@ -60,7 +60,7 @@ public:
 
     double outdoorTemp() const {
         const double h = hourOfDay();
-        return outdoorBase + 3.0 * std::sin((h - 9.0) / 24.0 * 2.0 * M_PI) + outdoorOffset;
+        return outdoorBase + 3.0 * std::sin((h - 9.0) / 24.0 * 2.0 * M_PI);
     }
 
     void step() {
@@ -139,7 +139,6 @@ public:
     AlarmManager alarms;
     Colors col;
     double outdoorBase = -6.0;
-    double outdoorOffset = 0.0;
     bool quietEvents = false;
 
 private:

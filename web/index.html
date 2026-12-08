@@ -198,11 +198,11 @@ function renderZones(){
     card.className='card '+zoneAlarmClass(z);
     const fl=faults(z);
     const modeLbl={auto:'авто',off:'выкл',fallback:'аварийный'}[z.mode];
-    // не пересоздаём, чтобы не сбивать фокус — обновляем целиком (элементов управления с вводом нет)
+    // карточка пересоздаётся раз в секунду; кнопки ловит один обработчик на #zones (см. ниже)
     card.innerHTML=`
       <h3>${esc(z.name)} <span class="mode ${z.mode}">${modeLbl}</span>
-        <span class="stepper"><button onclick="cmd('sp ${z.id} ${(z.sp-0.5).toFixed(1)}')">−</button><span class="dev">уст. ${z.sp.toFixed(1)}</span><button onclick="cmd('sp ${z.id} ${(z.sp+0.5).toFixed(1)}')">+</button>
-        <button onclick="cmd('mode ${z.id} ${z.mode==='off'?'auto':'off'}')">${z.mode==='off'?'Вкл':'Выкл'}</button></span></h3>
+        <span class="stepper"><button data-cmd="sp ${z.id} ${(z.sp-0.5).toFixed(1)}" aria-label="Уставка ниже">−</button><span class="dev">уст. ${z.sp.toFixed(1)}</span><button data-cmd="sp ${z.id} ${(z.sp+0.5).toFixed(1)}" aria-label="Уставка выше">+</button>
+        <button data-cmd="mode ${z.id} ${z.mode==='off'?'auto':'off'}">${z.mode==='off'?'Вкл':'Выкл'}</button></span></h3>
       <div class="big"><div class="t">${z.T===null?'—':z.T.toFixed(1)}<small> °C</small></div>
         <div class="sp">уставка <b>${z.sp.toFixed(1)}</b> · <span class="dev" style="color:${devCol}">${dev===null?'нет данных':(dev>=0?'+':'')+dev.toFixed(1)}</span></div></div>
       <div class="metrics">
@@ -214,6 +214,11 @@ function renderZones(){
     drawSpark(z.id-1);
   });
 }
+// pointerdown срабатывает до того, как карточку пересоздадут, поэтому нажатие не теряется;
+// click с detail===0 — это Enter/Space с клавиатуры.
+const zoneBtn=e=>e.target.closest&&e.target.closest('[data-cmd]');
+$('zones').addEventListener('pointerdown',e=>{const b=zoneBtn(e);if(b&&e.button===0){e.preventDefault();cmd(b.dataset.cmd)}});
+$('zones').addEventListener('click',e=>{const b=zoneBtn(e);if(b&&e.detail===0)cmd(b.dataset.cmd)});
 function drawSpark(i){
   const el=$('sp'+(i+1));if(!el||!TR||!TR.zones[i]||TR.zones[i].T.length<2)return;
   const d=TR.zones[i];const all=d.T.concat(d.sp).filter(x=>x!==null);

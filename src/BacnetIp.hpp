@@ -13,16 +13,8 @@ public:
     ~BacnetIpServer() { if (fd_ >= 0) ::close(fd_); }
 
     bool start(int port, const std::string& bindAddr) {
-        fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+        fd_ = openSocket(SOCK_DGRAM, port, bindAddr);
         if (fd_ < 0) return false;
-        int one = 1;
-        ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(port);
-        inet_pton(AF_INET, bindAddr.c_str(), &a.sin_addr);
-        if (::bind(fd_, (sockaddr*)&a, sizeof a) < 0) { ::close(fd_); fd_ = -1; return false; }
-        ::fcntl(fd_, F_SETFL, O_NONBLOCK);
         port_ = port;
         bind_ = bindAddr;
         return true;

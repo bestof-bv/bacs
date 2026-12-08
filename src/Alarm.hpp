@@ -12,11 +12,10 @@
 
 namespace bacs {
 
-enum class Severity { Info = 0, Warning = 1, Critical = 2 };
+enum class Severity { Warning = 1, Critical = 2 };
 
 inline const char* toString(Severity s) {
     switch (s) {
-        case Severity::Info:     return "ИНФО";
         case Severity::Warning:  return "ПРЕД";
         case Severity::Critical: return "АВАР";
     }
