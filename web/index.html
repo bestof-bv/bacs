@@ -77,6 +77,7 @@ select,input{background:var(--panel2);border:1px solid var(--line);border-radius
 .sim{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
 .sim .row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center}
 .out{white-space:pre-wrap;background:#0a0e13;border:1px solid var(--line);border-radius:8px;padding:10px;min-height:44px;max-height:240px;overflow:auto;margin-top:10px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.demo{background:#14303f;border-bottom:1px solid var(--acc);color:#cfe9f7;padding:8px 20px;font-size:13px}.demo a{color:var(--acc)}
 .offline{position:fixed;inset:auto 20px 20px auto;background:#4a1d1d;border:1px solid var(--crit);padding:10px 16px;border-radius:8px;display:none}
 @media(max-width:560px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.big .t{font-size:36px}}
 </style>
@@ -97,6 +98,7 @@ select,input{background:var(--panel2);border:1px solid var(--line);border-radius
   <button data-tab="protocols">Протоколы</button>
   <button data-tab="sim">Имитация отказов</button>
 </nav>
+<div class="demo" id="demoBar" hidden>Демо-режим: модель здания работает прямо в браузере. Протоколы Modbus TCP, BACnet/IP, OPC UA и MQTT доступны только в серверной версии — <span class="mono">./build/bacs --serve</span>. <a href="https://github.com/bestof-bv/bacs" target="_blank" rel="noopener">Исходный код</a></div>
 <main>
   <section class="tab on" id="tab-overview"><div class="grid" id="zones"></div></section>
 
@@ -143,14 +145,17 @@ select,input{background:var(--panel2);border:1px solid var(--line);border-radius
 </main>
 <div class="offline" id="offline">Нет связи с контроллером BACS…</div>
 
+<script src="sim.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let S=null,TR=null,PTS=[],zonesBuilt=false;
+let S=null,TR=null,PTS=[],zonesBuilt=false,DEMO=null;
+async function apiGet(p){if(DEMO)return DEMO.get(p);const r=await fetch(p);if(!r.ok)throw new Error(r.status);return r.json();}
+async function apiCmd(c){if(DEMO)return DEMO.cmd(c);const r=await fetch('/api/cmd',{method:'POST',body:c});return r.text();}
 const SEV=['ИНФО','ПРЕД','АВАР'];
 
 async function cmd(c){
-  try{const r=await fetch('/api/cmd',{method:'POST',body:c});const t=await r.text();
+  try{const t=await apiCmd(c);
     $('out').textContent='> '+c+'\n'+t;await refresh();}
   catch(e){$('out').textContent='Ошибка связи: '+e}
 }
@@ -233,7 +238,7 @@ function renderAlarms(){
 
 // ---------- тренды ----------
 async function loadTrend(){
-  try{TR=await (await fetch('/api/trend')).json();}catch(e){return}
+  try{TR=await apiGet('/api/trend');}catch(e){return}
   if(!TR.t.length){$('charts').innerHTML='<p style="color:var(--mut)">Данных ещё нет — подождите минуту модельного времени.</p>';return}
   $('charts').innerHTML=TR.zones.map((z,i)=>`<div class="chart"><h4>${esc(z.name)}</h4><svg id="ch${i}" viewBox="0 0 800 190" preserveAspectRatio="none"></svg></div>`).join('');
   TR.zones.forEach((z,i)=>drawChart(i,z));
@@ -269,7 +274,7 @@ function renderProtocols(){
     <div style="color:var(--mut);margin-bottom:6px">${p.role}</div><div class="mono">${esc(p.endpoint)}</div><div style="margin-top:6px">${esc(p.detail)}</div></div>`).join('');
 }
 async function loadPoints(){
-  PTS=await (await fetch('/api/points')).json();
+  PTS=await apiGet('/api/points');
   const zs=[...new Set(PTS.map(p=>p.zone))];
   $('ptZone').innerHTML=zs.map((z,i)=>`<option value="${esc(z)}">${esc(z)} (рег. ${i*16}–${i*16+12})</option>`).join('');
   renderPoints();
@@ -310,12 +315,17 @@ function buildSelects(){
   $('fZone').innerHTML=o;$('cZone').innerHTML=o;
 }
 async function refresh(){
-  try{S=await (await fetch('/api/state')).json();$('offline').style.display='none'}
+  try{S=await apiGet('/api/state');$('offline').style.display='none'}
   catch(e){$('offline').style.display='block';return}
   buildSelects();renderHeader();renderZones();renderAlarms();renderProtocols();
 }
-async function trendLoop(){try{TR=await (await fetch('/api/trend')).json();if($('tab-trends').classList.contains('on'))loadTrend();else if(S)S.zones.forEach((z,i)=>drawSpark(i))}catch(e){}}
-loadPoints();refresh();setInterval(refresh,1000);setInterval(trendLoop,5000);setTimeout(trendLoop,1500);
+async function trendLoop(){try{TR=await apiGet('/api/trend');if($('tab-trends').classList.contains('on'))loadTrend();else if(S)S.zones.forEach((z,i)=>drawSpark(i))}catch(e){}}
+(async()=>{
+  // Есть сервер BACS — работаем с ним; нет (GitHub Pages, файл с диска) — запускаем модель в браузере.
+  try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw 0;await r.json();}
+  catch(e){DEMO=window.BacsSim.create();$('demoBar').hidden=false;}
+  loadPoints();refresh();setInterval(refresh,1000);setInterval(trendLoop,5000);setTimeout(trendLoop,1500);
+})();
 </script>
 </body>
 </html>

@@ -3,6 +3,9 @@
 Учебная/прототипная система автоматизации здания: 3 зоны (офис, переговорная, серверная),
 физическая модель помещений, ПИД-регулирование, диагностика неисправностей (FDD), журнал тревог.
 
+**Онлайн-демо:** https://bestof-bv.github.io/bacs/ — интерфейс оператора с моделью здания прямо в браузере
+(`web/sim.js`, порт логики C++). Протоколы в демо недоступны, для них нужен серверный режим.
+
 ## Сборка и запуск
     cmake -S . -B build && cmake --build build
     ./build/bacs --demo        # сценарий рабочего дня с отказами
@@ -38,6 +41,8 @@
 | MQTT 3.1.1 (publisher) | работает: `bacs/z<N>/<точка>`, `bacs/alarms/critical|warning`, QoS 0, retain, раз в 5 с |
 | BACnet/IP (UDP 47808, device 1001) | работает: Who-Is/I-Am, ReadProperty, WriteProperty (present-value, object-name, object-type, units, description, status-flags). Analog-Input — только чтение, Analog-Value — записываемые точки; instance = Modbus-адрес. Сегментация, RPM, COV не поддерживаются |
 | OPC UA (opc.tcp 4840) | работает: UA-TCP/SC binary, SecurityPolicy None, анонимный доступ. GetEndpoints, CreateSession, ActivateSession, Browse, Read, Write. Узлы `ns=2;s=BACS.Z<N>.<точка>` (Double). Без шифрования/подписки/Subscription |
+
+Без сервера (GitHub Pages, файл с диска) интерфейс сам переходит в демо-режим и запускает модель из `web/sim.js`.
 
 Безопасность: по умолчанию всё слушает только 127.0.0.1; аутентификации нет, поэтому `--bind 0.0.0.0` — только в изолированной сети.
 

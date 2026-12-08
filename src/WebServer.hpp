@@ -274,6 +274,10 @@ private:
             const std::string html = readFile("index.html");
             if (html.empty()) send(c, 404, "text/plain; charset=utf-8", "web/index.html не найден (--web <каталог>)");
             else send(c, 200, "text/html; charset=utf-8", html);
+        } else if (method == "GET" && path == "/sim.js") {
+            const std::string js = readFile("sim.js");
+            if (js.empty()) send(c, 404, "text/plain; charset=utf-8", "sim.js не найден");
+            else send(c, 200, "application/javascript; charset=utf-8", js);
         } else if (method == "GET" && path == "/api/state") send(c, 200, "application/json; charset=utf-8", stateJson());
         else if (method == "GET" && path == "/api/trend") send(c, 200, "application/json; charset=utf-8", trendJson());
         else if (method == "GET" && path == "/api/points") send(c, 200, "application/json; charset=utf-8", pointsJson());
